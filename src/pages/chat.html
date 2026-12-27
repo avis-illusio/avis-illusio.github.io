@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>P2P 加密聊天室</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #0a0e1a; color: #e2e8f0; min-height: 100vh; }
+  .screen { display: none; padding: 20px 16px; max-width: 560px; margin: 0 auto; min-height: 100vh; }
+  .screen.active { display: flex; flex-direction: column; }
+  h1 { font-size: 1.5rem; margin-bottom: 6px; }
+  .subtitle { color: #64748b; font-size: 0.85rem; margin-bottom: 28px; }
+  label { display: block; font-size: 0.85rem; color: #94a3b8; margin: 14px 0 6px; }
+  input[type="text"], select {
+    width: 100%; background: #0f172a; border: 1px solid #334155; border-radius: 10px;
+    padding: 12px 14px; color: #e2e8f0; font-size: 1rem; font-family: inherit;
+  }
+  input:focus, select:focus { outline: none; border-color: #3b82f6; }
+  .btn-primary {
+    width: 100%; background: #3b82f6; color: #fff; border: none; border-radius: 10px;
+    padding: 14px; font-size: 1rem; font-weight: 600; cursor: pointer; margin-top: 20px;
+  }
+  .btn-primary:hover { background: #2563eb; }
+  .btn-primary:disabled { background: #475569; cursor: not-allowed; }
+  .btn-secondary {
+    width: 100%; background: transparent; color: #94a3b8; border: 1px solid #334155;
+    border-radius: 10px; padding: 12px; font-size: 0.95rem; cursor: pointer; margin-top: 10px;
+  }
+  .btn-secondary:hover { background: #1e293b; }
+
+  /* 密钥格子 */
+  .key-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-top: 6px; }
+  .key-grid .cell {
+    background: #0f172a; border: 1px solid #334155; border-radius: 6px;
+    text-align: center; padding: 8px 0; font-family: ui-monospace, monospace;
+    font-size: 1rem; font-weight: 600; min-height: 36px; color: #e2e8f0;
+  }
+  .key-grid .cell.filled { background: #1e3a8a; border-color: #3b82f6; }
+  .key-grid .cell.active { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245,158,11,0.25); }
+
+  /* 虚拟键盘 */
+  .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+  .keypad button {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px;
+    padding: 14px 0; font-family: ui-monospace, monospace; font-size: 1.1rem; font-weight: 600;
+    cursor: pointer; transition: background 0.1s;
+  }
+  .keypad button:active { background: #3b82f6; }
+  .keypad button.wide { grid-column: span 2; }
+
+  /* 聊天界面 */
+  .chat-header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 16px; background: #1e293b; border-radius: 10px; margin-bottom: 10px;
+    font-size: 0.85rem; color: #94a3b8;
+  }
+  .chat-header .badge { background: #334155; padding: 3px 10px; border-radius: 999px; color: #e2e8f0; }
+  #chatBox {
+    flex: 1; overflow-y: auto; background: #0f172a; border-radius: 10px; padding: 12px;
+    display: flex; flex-direction: column; gap: 6px; min-height: 300px;
+  }
+  .msg { padding: 8px 12px; border-radius: 10px; max-width: 82%; word-break: break-word; font-size: 0.92rem; line-height: 1.4; }
+  .msg.self { align-self: flex-end; background: #3b82f6; color: #fff; }
+  .msg.peer { align-self: flex-start; background: #334155; color: #e2e8f0; }
+  .msg.file { background: #065f46; color: #a7f3d0; }
+  .msg.sys { align-self: center; background: transparent; color: #64748b; font-size: 0.8rem; padding: 4px; }
+  .chat-input { display: flex; gap: 6px; margin-top: 10px; }
+  .chat-input input[type="text"] { flex: 1; }
+  .chat-input button {
+    background: #3b82f6; color: #fff; border: none; border-radius: 10px;
+    padding: 0 16px; font-size: 0.95rem; cursor: pointer; white-space: nowrap;
+  }
+  .chat-input button:disabled { background: #475569; }
+
+  /* 加载/提示 */
+  .spinner {
+    display: inline-block; width: 16px; height: 16px; border: 2px solid #334155;
+    border-top-color: #3b82f6; border-radius: 50%; animation: spin 0.8s linear infinite;
+    vertical-align: middle; margin-right: 6px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .toast {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    background: #1e293b; border: 1px solid #334155; color: #e2e8f0;
+    padding: 12px 20px; border-radius: 10px; font-size: 0.9rem; z-index: 1000;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4); max-width: 90vw;
+  }
+  .toast.error { border-color: #ef4444; color: #fca5a5; }
+  .toast.success { border-color: #22c55e; color: #86efac; }
+</style>
+</head>
+<body>
+
+<!-- ============ 首页 ============ -->
+<div class="screen active" id="screen-home">
+  <h1>🔐 P2P 加密聊天室</h1>
+  <p class="subtitle">无服务器 · WebRTC 直连 · AES-256-GCM 端到端加密</p>
+  <button class="btn-primary" onclick="showScreen('screen-create')">创建房间</button>
+  <button class="btn-secondary" onclick="showScreen('screen-join')">加入房间</button>
+  <p class="subtitle" style="margin-top:32px;font-size:0.75rem;line-height:1.6;">
+    ⚠️ 信令层使用 PeerJS 公共云交换连接元数据，聊天内容与文件均在端到端加密后传输，第三方无法读取。
+  </p>
+</div>
+
+<!-- ============ 创建房间 ============ -->
+<div class="screen" id="screen-create">
+  <h1>创建房间</h1>
+  <p class="subtitle">设置房间号、人数上限和 16 位密钥</p>
+
+  <label>房间号（字母/数字/下划线/连字符，2–32 位）</label>
+  <input type="text" id="createRoomId" placeholder="例如 myroom2025" maxlength="32" autocomplete="off" spellcheck="false">
+
+  <label>最大房间人数</label>
+  <select id="createMaxPeers">
+    <option value="2">2 人</option>
+    <option value="4">4 人</option>
+    <option value="6">6 人</option>
+    <option value="10">10 人</option>
+  </select>
+
+  <label>16 位十六进制密钥（0-9, A-F）</label>
+  <div class="key-grid" id="createKeyGrid"></div>
+  <div class="keypad" id="createKeypad"></div>
+
+  <button class="btn-primary" id="btnCreate" onclick="createRoom()">创建房间</button>
+  <button class="btn-secondary" onclick="showScreen('screen-home')">返回</button>
+</div>
+
+<!-- ============ 加入房间 ============ -->
+<div class="screen" id="screen-join">
+  <h1>加入房间</h1>
+  <p class="subtitle">输入房间号和共享密钥</p>
+
+  <label>房间号</label>
+  <input type="text" id="joinRoomId" placeholder="输入房间号" maxlength="32" autocomplete="off" spellcheck="false">
+
+  <label>16 位十六进制密钥</label>
+  <div class="key-grid" id="joinKeyGrid"></div>
+  <div class="keypad" id="joinKeypad"></div>
+
+  <button class="btn-primary" id="btnJoin" onclick="joinRoom()">加入房间</button>
+  <button class="btn-secondary" onclick="showScreen('screen-home')">返回</button>
+</div>
+
+<!-- ============ 聊天界面 ============ -->
+<div class="screen" id="screen-chat">
+  <div class="chat-header">
+    <span>房间: <span class="badge" id="chatRoomId">—</span></span>
+    <span>成员: <span class="badge" id="chatMemberCount">0</span></span>
+  </div>
+  <div id="chatBox"></div>
+  <div class="chat-input">
+    <input type="text" id="msgInput" placeholder="输入消息..." disabled>
+    <button onclick="sendMessage()" id="btnSend" disabled>发送</button>
+    <button onclick="document.getElementById('fileInput').click()" id="btnFile" disabled>📎</button>
+    <input type="file" id="fileInput" style="display:none" onchange="sendFile(this.files[0])">
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   全局状态
+   ============================================================ */
+const state = {
+  role: null,          // 'host' | 'joiner'
+  roomId: '',
+  maxPeers: 10,
+  secretKey: '',
+  cryptoKey: null,
+  peer: null,
+  myPeerId: null,
+  hostConn: null,                       // joiner 连接 host
+  connections: new Map(),               // host: peerId -> { conn, verified }
+  verifiedCount: 0,
+  fileMeta: new Map(),
+  fileChunks: new Map(),
+};
+const CHUNK_SIZE = 64 * 1024;
+
+/* ============================================================
+   屏幕切换 & 提示
+   ============================================================ */
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+function toast(text, type = '') {
+  const t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+
+/* ============================================================
+   密钥输入（虚拟键盘 + 物理键盘）
+   ============================================================ */
+const keyBuffers = { create: '', join: '' };
+const KEYPAD_KEYS = ['0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'];
+
+function initKeyInput(prefix) {
+  const grid = document.getElementById(prefix + 'KeyGrid');
+  grid.innerHTML = '';
+  for (let i = 0; i < 16; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    grid.appendChild(cell);
+  }
+
+  const keypad = document.getElementById(prefix + 'Keypad');
+  keypad.innerHTML = '';
+  KEYPAD_KEYS.forEach(k => {
+    const btn = document.createElement('button');
+    btn.textContent = k;
+    btn.onclick = () => appendKey(prefix, k);
+    keypad.appendChild(btn);
+  });
+  const del = document.createElement('button');
+  del.textContent = '⌫';
+  del.onclick = () => backspaceKey(prefix);
+  keypad.appendChild(del);
+  const clr = document.createElement('button');
+  clr.textContent = '清空';
+  clr.className = 'wide';
+  clr.onclick = () => clearKey(prefix);
+  keypad.appendChild(clr);
+  const confirm = document.createElement('button');
+  confirm.textContent = '✓ 确认';
+  confirm.className = 'wide';
+  confirm.style.background = '#166534';
+  confirm.onclick = () => {
+    if (keyBuffers[prefix].length === 16) {
+      toast('密钥已输入完整', 'success');
+    } else {
+      toast('请输入完整的 16 位密钥', 'error');
+    }
+  };
+  keypad.appendChild(confirm);
+
+  renderKeyGrid(prefix);
+}
+
+function renderKeyGrid(prefix) {
+  const grid = document.getElementById(prefix + 'KeyGrid');
+  const buf = keyBuffers[prefix];
+  grid.querySelectorAll('.cell').forEach((cell, i) => {
+    cell.textContent = buf[i] || '';
+    cell.classList.toggle('filled', i < buf.length);
+    cell.classList.toggle('active', i === buf.length);
+  });
+}
+
+function appendKey(prefix, ch) {
+  if (keyBuffers[prefix].length >= 16) return;
+  if (!/^[0-9A-Fa-f]$/.test(ch)) return;
+  keyBuffers[prefix] += ch.toUpperCase();
+  renderKeyGrid(prefix);
+}
+
+function backspaceKey(prefix) {
+  keyBuffers[prefix] = keyBuffers[prefix].slice(0, -1);
+  renderKeyGrid(prefix);
+}
+
+function clearKey(prefix) {
+  keyBuffers[prefix] = '';
+  renderKeyGrid(prefix);
+}
+
+document.addEventListener('keydown', e => {
+  let prefix = null;
+  if (document.getElementById('screen-create').classList.contains('active')) prefix = 'create';
+  else if (document.getElementById('screen-join').classList.contains('active')) prefix = 'join';
+  if (!prefix) return;
+  if (e.key === 'Backspace') { backspaceKey(prefix); e.preventDefault(); }
+  else if (/^[0-9a-fA-F]$/.test(e.key)) { appendKey(prefix, e.key); e.preventDefault(); }
+});
+
+/* ============================================================
+   加密工具
+   ============================================================ */
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return bytes;
+}
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function bytesEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function deriveAesKey(hexKey) {
+  const keyBytes = hexToBytes(hexKey);
+  const material = await crypto.subtle.importKey('raw', keyBytes, 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: new TextEncoder().encode('p2p-chat-salt-v1'), iterations: 100000, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function computeHmac(hexKey, nonceBytes) {
+  const keyBytes = hexToBytes(hexKey);
+  const hmacKey = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, nonceBytes));
+}
+
+async function encryptBytes(data) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, state.cryptoKey, data);
+  const result = new Uint8Array(12 + ct.byteLength);
+  result.set(iv, 0);
+  result.set(new Uint8Array(ct), 12);
+  return result;
+}
+
+async function decryptBytes(payload) {
+  const iv = payload.slice(0, 12);
+  const ct = payload.slice(12);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, state.cryptoKey, ct);
+  return new Uint8Array(plain);
+}
+
+/* ============================================================
+   聊天 UI 辅助
+   ============================================================ */
+const chatBox = document.getElementById('chatBox');
+
+function addChatMessage(text, kind = 'peer') {
+  const div = document.createElement('div');
+  div.className = 'msg ' + kind;
+  div.textContent = text;
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function addSystemMessage(text) {
+  const div = document.createElement('div');
+  div.className = 'msg sys';
+  div.textContent = text;
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function addFileMessage(text) {
+  const div = document.createElement('div');
+  div.className = 'msg file';
+  div.textContent = text;
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function updateMemberCount() {
+  const el = document.getElementById('chatMemberCount');
+  if (!el) return;
+  if (state.role === 'host') {
+    el.textContent = `${state.verifiedCount + 1} / ${state.maxPeers}`;
+  } else {
+    el.textContent = `${state.verifiedCount || 1}`;
+  }
+}
+
+/* ============================================================
+   创建房间（Host）
+   ============================================================ */
+async function createRoom() {
+  const roomId = document.getElementById('createRoomId').value.trim();
+  const maxPeers = parseInt(document.getElementById('createMaxPeers').value);
+  const key = keyBuffers.create;
+
+  if (!/^[A-Za-z0-9_-]{2,32}$/.test(roomId)) {
+    return toast('房间号只能包含字母、数字、下划线、连字符，长度 2-32', 'error');
+  }
+  if (key.length !== 16) return toast('请输入完整的 16 位密钥', 'error');
+
+  const btn = document.getElementById('btnCreate');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>正在创建...';
+
+  state.role = 'host';
+  state.roomId = roomId;
+  state.maxPeers = maxPeers;
+  state.secretKey = key;
+  state.cryptoKey = await deriveAesKey(key);
+  state.verifiedCount = 0;
+
+  const peerId = 'p2p-room-v1-' + roomId;
+  state.peer = new Peer(peerId, {
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:global.stun.twilio.com:3478' },
+      ],
+    },
+  });
+
+  state.peer.on('open', id => {
+    state.myPeerId = id;
+    showScreen('screen-chat');
+    document.getElementById('chatRoomId').textContent = roomId;
+    updateMemberCount();
+    document.getElementById('msgInput').disabled = false;
+    document.getElementById('btnSend').disabled = false;
+    document.getElementById('btnFile').disabled = false;
+    addSystemMessage('房间已创建，等待成员加入...');
+    toast('房间已创建', 'success');
+  });
+
+  state.peer.on('error', err => {
+    btn.disabled = false;
+    btn.textContent = '创建房间';
+    if (err.type === 'unavailable-id') toast('房间号已被占用，请换一个', 'error');
+    else toast('连接错误: ' + err.message, 'error');
+  });
+
+  state.peer.on('connection', conn => handleIncomingConnection(conn));
+}
+
+/* ============================================================
+   Host：处理新连接（含 HMAC 挑战应答）
+   ============================================================ */
+async function handleIncomingConnection(conn) {
+  if (state.verifiedCount >= state.maxPeers) {
+    conn.on('open', () => {
+      conn.send({ type: 'reject', reason: '房间已满' });
+      setTimeout(() => conn.close(), 500);
+    });
+    return;
+  }
+
+  const nonce = crypto.getRandomValues(new Uint8Array(32));
+  const nonceB64 = bytesToBase64(nonce);
+  const expectedHmac = await computeHmac(state.secretKey, nonce);
+  const expectedHmacB64 = bytesToBase64(expectedHmac);
+  let verified = false;
+
+  conn.on('open', () => {
+    conn.send({ type: 'challenge', nonce: nonceB64 });
+  });
+
+  conn.on('data', async msg => {
+    if (!msg) return;
+
+    // 验证阶段
+    if (msg.type === 'response' && !verified) {
+      const received = base64ToBytes(msg.hmac);
+      const expected = base64ToBytes(expectedHmacB64);
+      if (bytesEqual(received, expected)) {
+        verified = true;
+        state.connections.set(conn.peer, { conn, verified: true });
+        state.verifiedCount++;
+        updateMemberCount();
+        conn.send({ type: 'welcome', hmac: expectedHmacB64, memberCount: state.verifiedCount + 1 });
+        addSystemMessage(`成员 ${conn.peer.substr(0, 8)} 加入（${state.verifiedCount + 1}/${state.maxPeers}）`);
+        toast('新成员加入', 'success');
+      } else {
+        conn.send({ type: 'reject', reason: '密钥错误' });
+        setTimeout(() => conn.close(), 500);
+      }
+      return;
+    }
+
+    if (msg.type === 'reject') return;
+
+    if (verified && msg.payload) {
+      // 解密验证
+      let obj;
+      try {
+        const plain = await decryptBytes(new Uint8Array(msg.payload));
+        obj = JSON.parse(new TextDecoder().decode(plain));
+      } catch (e) {
+        return; // 解密失败，丢弃
+      }
+
+      if (obj.type === 'chat') {
+        addChatMessage(obj.text, 'peer');
+        await hostBroadcastExcept(conn.peer, msg.payload);
+      } else if (obj.type === 'file-meta') {
+        addFileMessage(`📥 正在接收: ${obj.name} (${(obj.size / 1024).toFixed(1)} KB)`);
+        handleFileMeta(obj);
+        await hostBroadcastExcept(conn.peer, msg.payload);
+      } else if (obj.type === 'file-chunk') {
+        handleFileChunk(obj);
+        await hostBroadcastExcept(conn.peer, msg.payload);
+      }
+    }
+  });
+
+  conn.on('close', () => {
+    if (state.connections.has(conn.peer)) {
+      state.connections.delete(conn.peer);
+      state.verifiedCount--;
+      updateMemberCount();
+      addSystemMessage(`成员 ${conn.peer.substr(0, 8)} 离开`);
+    }
+  });
+
+  conn.on('error', () => {});
+}
+
+async function hostBroadcastExcept(excludePeerId, payload) {
+  for (const [peerId, c] of state.connections) {
+    if (peerId === excludePeerId) continue;
+    if (c.verified && c.conn.open) {
+      try { c.conn.send({ payload }); } catch (e) {}
+    }
+  }
+}
+
+async function hostBroadcast(payload) {
+  for (const [peerId, c] of state.connections) {
+    if (c.verified && c.conn.open) {
+      try { c.conn.send({ payload }); } catch (e) {}
+    }
+  }
+}
+
+/* ============================================================
+   加入房间（Joiner）
+   ============================================================ */
+async function joinRoom() {
+  const roomId = document.getElementById('joinRoomId').value.trim();
+  const key = keyBuffers.join;
+
+  if (!roomId) return toast('请输入房间号', 'error');
+  if (key.length !== 16) return toast('请输入完整的 16 位密钥', 'error');
+
+  const btn = document.getElementById('btnJoin');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>正在连接...';
+
+  state.role = 'joiner';
+  state.roomId = roomId;
+  state.secretKey = key;
+  state.cryptoKey = await deriveAesKey(key);
+
+  state.peer = new Peer({
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:global.stun.twilio.com:3478' },
+      ],
+    },
+  });
+
+  state.peer.on('open', id => {
+    state.myPeerId = id;
+    const hostPeerId = 'p2p-room-v1-' + roomId;
+    const conn = state.peer.connect(hostPeerId, { reliable: true });
+    state.hostConn = conn;
+
+    let expectedHostHmac = null;
+    let verified = false;
+
+    conn.on('open', () => {
+      addSystemMessage('已连接，正在验证密钥...');
+    });
+
+    conn.on('data', async msg => {
+      if (!msg) return;
+
+      if (msg.type === 'challenge' && !verified) {
+        const nonce = base64ToBytes(msg.nonce);
+        const hmac = await computeHmac(state.secretKey, nonce);
+        const hmacB64 = bytesToBase64(hmac);
+        expectedHostHmac = hmacB64;
+        conn.send({ type: 'response', hmac: hmacB64 });
+        return;
+      }
+
+      if (msg.type === 'welcome' && !verified) {
+        if (msg.hmac === expectedHostHmac) {
+          verified = true;
+          showScreen('screen-chat');
+          document.getElementById('chatRoomId').textContent = roomId;
+          updateMemberCount();
+          document.getElementById('msgInput').disabled = false;
+          document.getElementById('btnSend').disabled = false;
+          document.getElementById('btnFile').disabled = false;
+          addSystemMessage('✅ 验证通过，已进入房间');
+          toast('已加入房间', 'success');
+        } else {
+          addSystemMessage('❌ 主机验证失败');
+          conn.close();
+        }
+        return;
+      }
+
+      if (msg.type === 'reject') {
+        toast('无法加入: ' + (msg.reason || '未知原因'), 'error');
+        conn.close();
+        btn.disabled = false;
+        btn.textContent = '加入房间';
+        return;
+      }
+
+      if (verified && msg.payload) {
+        let obj;
+        try {
+          const plain = await decryptBytes(new Uint8Array(msg.payload));
+          obj = JSON.parse(new TextDecoder().decode(plain));
+        } catch (e) { return; }
+
+        if (obj.type === 'chat') {
+          addChatMessage(obj.text, 'peer');
+        } else if (obj.type === 'file-meta') {
+          addFileMessage(`📥 正在接收: ${obj.name} (${(obj.size / 1024).toFixed(1)} KB)`);
+          handleFileMeta(obj);
+        } else if (obj.type === 'file-chunk') {
+          handleFileChunk(obj);
+        }
+      }
+    });
+
+    conn.on('close', () => {
+      addSystemMessage('与主机的连接已断开');
+      toast('连接已断开', 'error');
+      document.getElementById('msgInput').disabled = true;
+      document.getElementById('btnSend').disabled = true;
+      document.getElementById('btnFile').disabled = true;
+    });
+
+    conn.on('error', err => {
+      toast('连接失败: ' + err.message, 'error');
+    });
+  });
+
+  state.peer.on('error', err => {
+    btn.disabled = false;
+    btn.textContent = '加入房间';
+    toast('Peer 错误: ' + err.message, 'error');
+  });
+}
+
+/* ============================================================
+   统一发送入口（Host 广播 / Joiner 发给 Host）
+   ============================================================ */
+async function sendEncrypted(obj) {
+  if (!state.cryptoKey) return;
+  const plain = new TextEncoder().encode(JSON.stringify(obj));
+  const encrypted = await encryptBytes(plain);
+  const payload = encrypted.buffer;
+
+  if (state.role === 'host') {
+    await hostBroadcast(payload);
+  } else if (state.hostConn && state.hostConn.open) {
+    state.hostConn.send({ payload });
+  }
+}
+
+/* ============================================================
+   发送文本
+   ============================================================ */
+async function sendMessage() {
+  const input = document.getElementById('msgInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+
+  addChatMessage(text, 'self');
+  await sendEncrypted({ type: 'chat', text });
+}
+
+/* ============================================================
+   文件传输
+   ============================================================ */
+async function sendFile(file) {
+  if (!file) return;
+  if (file.size > 50 * 1024 * 1024) {
+    return toast('文件过大（限制 50MB）', 'error');
+  }
+  if (!state.cryptoKey) return;
+
+  const fileId = crypto.getRandomValues(new Uint8Array(8)).reduce((s, b) => s + b.toString(16).padStart(2, '0'), '');
+  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+
+  addFileMessage(`📎 正在发送: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
+
+  // 发送元数据
+  const meta = {
+    type: 'file-meta',
+    fileId,
+    name: file.name,
+    size: file.size,
+    mime: file.type || 'application/octet-stream',
+    totalChunks,
+  };
+  await sendEncrypted(meta);
+
+  // 分片发送
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * CHUNK_SIZE;
+    const end = Math.min(start + CHUNK_SIZE, file.size);
+    const chunkBuf = await file.slice(start, end).arrayBuffer();
+    const chunkObj = {
+      type: 'file-chunk',
+      fileId,
+      chunkIndex: i,
+      totalChunks,
+      data: bytesToBase64(new Uint8Array(chunkBuf)),
+    };
+    await sendEncrypted(chunkObj);
+
+    // 背压
+    if (state.role === 'joiner' && state.hostConn) {
+      while (state.hostConn.bufferedAmount > CHUNK_SIZE * 4) {
+        await new Promise(r => setTimeout(r, 30));
+      }
+    }
+  }
+  addFileMessage(`✅ 发送完成: ${file.name}`);
+}
+
+function handleFileMeta(obj) {
+  state.fileMeta.set(obj.fileId, {
+    name: obj.name,
+    size: obj.size,
+    mime: obj.mime,
+    totalChunks: obj.totalChunks,
+    received: 0,
+  });
+  state.fileChunks.set(obj.fileId, new Array(obj.totalChunks));
+}
+
+function handleFileChunk(obj) {
+  const meta = state.fileMeta.get(obj.fileId);
+  if (!meta) return;
+  const chunks = state.fileChunks.get(obj.fileId);
+  if (!chunks) return;
+
+  chunks[obj.chunkIndex] = base64ToBytes(obj.data);
+  meta.received++;
+
+  if (meta.received === meta.totalChunks) {
+    const blobs = chunks.map(b => new Blob([b]));
+    const full = new Blob(blobs, { type: meta.mime });
+    const url = URL.createObjectURL(full);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = meta.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    addFileMessage(`✅ 接收完成: ${meta.name}`);
+    state.fileMeta.delete(obj.fileId);
+    state.fileChunks.delete(obj.fileId);
+  }
+}
+
+/* ============================================================
+   初始化
+   ============================================================ */
+initKeyInput('create');
+initKeyInput('join');
+
+// 物理键盘回车触发
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (document.getElementById('screen-create').classList.contains('active')) createRoom();
+  else if (document.getElementById('screen-join').classList.contains('active')) joinRoom();
+});
+</script>
+</body>
+</html>
